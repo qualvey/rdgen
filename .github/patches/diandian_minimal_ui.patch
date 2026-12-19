@@ -41,7 +41,7 @@ index 6440e55..860ff08 100644
              backgroundColor: Theme.of(context).colorScheme.background,
 diff --git i/flutter/lib/desktop/pages/diandian_slave_page.dart w/flutter/lib/desktop/pages/diandian_slave_page.dart
 new file mode 100644
-index 0000000..948d3b1
+index 0000000..4fa89b1
 --- /dev/null
 +++ w/flutter/lib/desktop/pages/diandian_slave_page.dart
 @@ -0,0 +1,693 @@
@@ -707,7 +707,7 @@ index 0000000..948d3b1
 +                  borderRadius: BorderRadius.circular(10),
 +                ),
 +              ),
-+              onPressed: () => bind.mainInstallMe(),
++              onPressed: () => bind.mainGotoInstall(),
 +              child: const Text(
 +                '安装并设为开机自启',
 +                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
