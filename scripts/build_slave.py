@@ -106,7 +106,7 @@ def build_secrets_payload(
             "direct-server": "N",
             "verification-method": "use-permanent-password",
             "approve-mode": "password",
-            "allow-hide-cm": "N",
+            "allow-hide-cm": "Y",
             "allow-remove-wallpaper": "Y",
             "enable-remote-printer": "Y",
             "enable-camera": "Y",
@@ -126,9 +126,10 @@ def build_secrets_payload(
         "apiServer": api_server,
         "custom": encoded_custom,
         "uuid": str(uuid.uuid4()),
-        "iconlink_url": "false",
+        "iconlink_url": "https://raw.githubusercontent.com/qualvey/rdgen/refs/heads/master/assets/diandian_icon.png",
         "iconlink_uuid": "false",
         "iconlink_file": "false",
+        "diandianMinimal": "true",
         "logolink_url": "false",
         "logolink_uuid": "false",
         "logolink_file": "false",
@@ -202,8 +203,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Build custom RustDesk slave clients")
     parser.add_argument("--platforms", default="windows,macos", help="Comma-separated: windows,macos")
     parser.add_argument("--version", default="1.5.0", help="RustDesk version tag")
-    parser.add_argument("--appname", default="rustdesk", help="Custom app name")
-    parser.add_argument("--filename", default="rustdesk-slave", help="Output installer base filename")
+    parser.add_argument("--app-version", default="1.0.0", help="Custom app version string")
+    parser.add_argument("--appname", default="DiandianSupport", help="Custom app name")
+    parser.add_argument("--filename", default="diandian-support", help="Output installer base filename")
     parser.add_argument("--password", default=None, help="Permanent password (default: saved/generated)")
     parser.add_argument("--outdir", default="dist", help="Local output directory for artifacts")
     parser.add_argument("--no-wait", action="store_true", help="Return after setup completes without waiting for full build")
@@ -292,6 +294,8 @@ def main() -> int:
                         "-f",
                         f"version={args.version}",
                         "-f",
+                        f"app_version={args.app_version}",
+                        "-f",
                         f"zip_url={zip_url_json}",
                     ]
                 )
@@ -317,7 +321,7 @@ def main() -> int:
         dest = outdir / p
         dest.mkdir(parents=True, exist_ok=True)
         print(f"Downloading artifacts for {p} into {dest}...")
-        run_gh(["run", "download", str(rid), "-R", REPO, "-D", str(dest)])
+        run_gh(["run", "download", str(rid), "-R", REPO, "-p", f"{p}-*", "-D", str(dest)])
 
     print(f"All builds completed! Installers saved under: {outdir.resolve()}")
     return 0

@@ -1,0 +1,740 @@
+diff --git i/flutter/lib/common.dart w/flutter/lib/common.dart
+index b80e0b5..342b558 100644
+--- i/flutter/lib/common.dart
++++ w/flutter/lib/common.dart
+@@ -3832,12 +3832,9 @@ Widget loadIcon(double size) {
+           ));
+ }
+ 
+-var imcomingOnlyHomeSize = Size(280, 300);
++var imcomingOnlyHomeSize = Size(360, 480);
+ Size getIncomingOnlyHomeSize() {
+-  final magicWidth = isWindows ? 11.0 : 2.0;
+-  final magicHeight = 10.0;
+-  return imcomingOnlyHomeSize +
+-      Offset(magicWidth, kDesktopRemoteTabBarHeight + magicHeight);
++  return imcomingOnlyHomeSize;
+ }
+ 
+ Size getIncomingOnlySettingsSize() {
+diff --git i/flutter/lib/desktop/pages/desktop_tab_page.dart w/flutter/lib/desktop/pages/desktop_tab_page.dart
+index 6440e55..860ff08 100644
+--- i/flutter/lib/desktop/pages/desktop_tab_page.dart
++++ w/flutter/lib/desktop/pages/desktop_tab_page.dart
+@@ -3,6 +3,7 @@ import 'package:flutter_hbb/common.dart';
+ import 'package:flutter_hbb/consts.dart';
+ import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
+ import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
++import 'package:flutter_hbb/desktop/pages/diandian_slave_page.dart';
+ import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
+ import 'package:flutter_hbb/models/platform_model.dart';
+ import 'package:flutter_hbb/models/state_model.dart';
+@@ -91,6 +92,9 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
+ 
+   @override
+   Widget build(BuildContext context) {
++    if (bind.isIncomingOnly()) {
++      return const DiandianSlavePage();
++    }
+     final tabWidget = Container(
+         child: Scaffold(
+             backgroundColor: Theme.of(context).colorScheme.background,
+diff --git i/flutter/lib/desktop/pages/diandian_slave_page.dart w/flutter/lib/desktop/pages/diandian_slave_page.dart
+new file mode 100644
+index 0000000..948d3b1
+--- /dev/null
++++ w/flutter/lib/desktop/pages/diandian_slave_page.dart
+@@ -0,0 +1,693 @@
++import 'dart:async';
++import 'dart:io';
++
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++import 'package:flutter_hbb/models/server_model.dart';
++import 'package:provider/provider.dart';
++import 'package:window_manager/window_manager.dart';
++
++class DiandianSlavePage extends StatefulWidget {
++  const DiandianSlavePage({Key? key}) : super(key: key);
++
++  @override
++  State<DiandianSlavePage> createState() => _DiandianSlavePageState();
++}
++
++class _DiandianSlavePageState extends State<DiandianSlavePage>
++    with WindowListener {
++  Timer? _pollTimer;
++  bool _copied = false;
++  DateTime? _sessionStartAt;
++  String _elapsedText = '00:00';
++  bool _canScreenRecording = true;
++  bool _canAccessibility = true;
++  bool _isInstalled = true;
++
++  @override
++  void initState() {
++    super.initState();
++    windowManager.addListener(this);
++    _refreshState();
++    _pollTimer = Timer.periodic(const Duration(seconds: 1), (_) {
++      _refreshState();
++    });
++  }
++
++  @override
++  void dispose() {
++    _pollTimer?.cancel();
++    windowManager.removeListener(this);
++    super.dispose();
++  }
++
++  @override
++  void onWindowClose() async {
++    await windowManager.hide();
++  }
++
++  Future<void> _refreshState() async {
++    await gFFI.serverModel.fetchID();
++    final active = gFFI.serverModel.clients.any((c) => !c.disconnected);
++    if (active) {
++      _sessionStartAt ??= DateTime.now();
++      final diff = DateTime.now().difference(_sessionStartAt!);
++      final mm = diff.inMinutes.toString().padLeft(2, '0');
++      final ss = (diff.inSeconds % 60).toString().padLeft(2, '0');
++      _elapsedText = '$mm:$ss';
++    } else {
++      _sessionStartAt = null;
++      _elapsedText = '00:00';
++    }
++
++    if (isMacOS) {
++      _canScreenRecording = bind.mainIsCanScreenRecording(prompt: false);
++      _canAccessibility = bind.mainIsProcessTrusted(prompt: false);
++    }
++    if (isWindows) {
++      _isInstalled = bind.mainIsInstalled();
++    }
++
++    if (mounted) {
++      setState(() {});
++    }
++  }
++
++  String _formatId(String raw) {
++    final clean = raw.replaceAll(RegExp(r'\s+'), '');
++    if (clean.isEmpty) return '--- --- ---';
++    final buf = StringBuffer();
++    for (var i = 0; i < clean.length; i++) {
++      if (i > 0 && i % 3 == 0) buf.write(' ');
++      buf.write(clean[i]);
++    }
++    return buf.toString();
++  }
++
++  Future<void> _copyId(String rawId) async {
++    if (rawId.isEmpty) return;
++    await Clipboard.setData(ClipboardData(text: rawId));
++    if (!mounted) return;
++    setState(() => _copied = true);
++    Future.delayed(const Duration(seconds: 2), () {
++      if (mounted) setState(() => _copied = false);
++    });
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final serverModel = context.watch<ServerModel>();
++    final rawId = serverModel.serverId.text.trim();
++    final connectStatus = serverModel.connectStatus;
++    final hasActiveSession =
++        serverModel.clients.any((c) => !c.disconnected);
++    final needsMacPermission =
++        isMacOS && (!_canScreenRecording || !_canAccessibility);
++
++    return Scaffold(
++      backgroundColor: const Color(0xFFF8F9FD),
++      body: Container(
++        decoration: BoxDecoration(
++          color: const Color(0xFFF8F9FD),
++          border: Border.all(color: const Color(0xFFDDE3EB), width: 1),
++        ),
++        child: Column(
++          children: [
++            _buildHeader(),
++            Expanded(
++              child: Padding(
++                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
++                child: Column(
++                  crossAxisAlignment: CrossAxisAlignment.stretch,
++                  children: [
++                    if (needsMacPermission) ...[
++                      _buildPermissionHeroCard(),
++                      const SizedBox(height: 14),
++                      _buildPermissionChecklist(),
++                    ] else if (hasActiveSession) ...[
++                      _buildActiveSessionCard(),
++                      const SizedBox(height: 14),
++                      _buildIdentityCard(rawId, showCopy: false),
++                    ] else ...[
++                      _buildReadyStatusCard(connectStatus),
++                      const SizedBox(height: 14),
++                      _buildIdentityCard(rawId, showCopy: true),
++                    ],
++                    const Spacer(),
++                    _buildBottomActions(
++                      needsMacPermission: needsMacPermission,
++                      hasActiveSession: hasActiveSession,
++                      serverModel: serverModel,
++                    ),
++                    const SizedBox(height: 10),
++                    Text(
++                      hasActiveSession
++                          ? '断开后将恢复等待连接状态，右键托盘图标可完全退出'
++                          : needsMacPermission
++                              ? '授权完成后将自动进入等待连接状态'
++                              : '关闭窗口后将在后台静默运行，右键托盘图标可完全退出',
++                      textAlign: TextAlign.center,
++                      style: const TextStyle(
++                        fontSize: 11,
++                        color: Color(0xFF757B82),
++                        height: 1.4,
++                      ),
++                    ),
++                  ],
++                ),
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++
++  Widget _buildHeader() {
++    return DragToMoveArea(
++      child: Container(
++        height: 52,
++        padding: const EdgeInsets.symmetric(horizontal: 16),
++        child: Row(
++          children: [
++            Container(
++              width: 26,
++              height: 26,
++              decoration: BoxDecoration(
++                borderRadius: BorderRadius.circular(7),
++                gradient: const LinearGradient(
++                  begin: Alignment.topLeft,
++                  end: Alignment.bottomRight,
++                  colors: [Color(0xFF0EA5E9), Color(0xFF0D9488)],
++                ),
++              ),
++              child: const Icon(
++                Icons.support_agent_rounded,
++                color: Colors.white,
++                size: 16,
++              ),
++            ),
++            const SizedBox(width: 9),
++            const Text(
++              '点点远程支持',
++              style: TextStyle(
++                fontSize: 14,
++                fontWeight: FontWeight.w700,
++                color: Color(0xFF1E293B),
++              ),
++            ),
++            const SizedBox(width: 6),
++            Container(
++              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
++              decoration: BoxDecoration(
++                color: const Color(0xFFE0F2FE),
++                borderRadius: BorderRadius.circular(6),
++              ),
++              child: const Text(
++                'v1.0',
++                style: TextStyle(
++                  fontSize: 10,
++                  fontWeight: FontWeight.w600,
++                  color: Color(0xFF0284C7),
++                ),
++              ),
++            ),
++            const Spacer(),
++            Tooltip(
++              message: '最小化到托盘',
++              child: InkWell(
++                borderRadius: BorderRadius.circular(8),
++                onTap: () => windowManager.hide(),
++                child: const Padding(
++                  padding: EdgeInsets.all(6),
++                  child: Icon(
++                    Icons.close_rounded,
++                    size: 18,
++                    color: Color(0xFF64748B),
++                  ),
++                ),
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++
++  Widget _buildReadyStatusCard(int connectStatus) {
++    final bool isReady = connectStatus == 1;
++    final bool isConnecting = connectStatus == 0;
++    final Color bgColor = isReady
++        ? const Color(0xFFECFDF5)
++        : isConnecting
++            ? const Color(0xFFFFFBEB)
++            : const Color(0xFFFEF2F2);
++    final Color borderColor = isReady
++        ? const Color(0xFFA7F3D0)
++        : isConnecting
++            ? const Color(0xFFFDE68A)
++            : const Color(0xFFFECACA);
++    final Color dotColor = isReady
++        ? const Color(0xFF10B981)
++        : isConnecting
++            ? const Color(0xFFF59E0B)
++            : const Color(0xFFEF4444);
++    final String title = isReady
++        ? '已就绪 · 等待工程师连接'
++        : isConnecting
++            ? '正在连接远程支持中心...'
++            : '未连接到服务器';
++    final String subtitle = isReady
++        ? '无需任何操作，工程师将直接连入协助'
++        : isConnecting
++            ? '正在建立安全加密通道，请稍候'
++            : '请检查当前网络连接，客户端将自动重连';
++
++    return Container(
++      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
++      decoration: BoxDecoration(
++        color: bgColor,
++        borderRadius: BorderRadius.circular(12),
++        border: Border.all(color: borderColor),
++      ),
++      child: Column(
++        children: [
++          Container(
++            width: 36,
++            height: 36,
++            decoration: BoxDecoration(
++              color: dotColor.withOpacity(0.16),
++              shape: BoxShape.circle,
++            ),
++            child: Center(
++              child: Container(
++                width: 12,
++                height: 12,
++                decoration: BoxDecoration(
++                  color: dotColor,
++                  shape: BoxShape.circle,
++                ),
++              ),
++            ),
++          ),
++          const SizedBox(height: 12),
++          Text(
++            title,
++            textAlign: TextAlign.center,
++            style: const TextStyle(
++              fontSize: 16,
++              fontWeight: FontWeight.w700,
++              color: Color(0xFF0F172A),
++            ),
++          ),
++          const SizedBox(height: 6),
++          Text(
++            subtitle,
++            textAlign: TextAlign.center,
++            style: const TextStyle(
++              fontSize: 12,
++              color: Color(0xFF475569),
++              height: 1.4,
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _buildActiveSessionCard() {
++    return Container(
++      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
++      decoration: BoxDecoration(
++        color: const Color(0xFFF0FDFA),
++        borderRadius: BorderRadius.circular(12),
++        border: Border.all(color: const Color(0xFF99F6E4)),
++      ),
++      child: Column(
++        children: [
++          Container(
++            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
++            decoration: BoxDecoration(
++              color: const Color(0xFFCCFBF1),
++              borderRadius: BorderRadius.circular(20),
++            ),
++            child: Row(
++              mainAxisSize: MainAxisSize.min,
++              children: [
++                Container(
++                  width: 8,
++                  height: 8,
++                  decoration: const BoxDecoration(
++                    color: Color(0xFF0D9488),
++                    shape: BoxShape.circle,
++                  ),
++                ),
++                const SizedBox(width: 6),
++                Text(
++                  '已连接 $_elapsedText',
++                  style: const TextStyle(
++                    fontSize: 11,
++                    fontWeight: FontWeight.w600,
++                    color: Color(0xFF0F766E),
++                  ),
++                ),
++              ],
++            ),
++          ),
++          const SizedBox(height: 12),
++          const Text(
++            '正在远程协助中',
++            textAlign: TextAlign.center,
++            style: TextStyle(
++              fontSize: 16,
++              fontWeight: FontWeight.w700,
++              color: Color(0xFF0F172A),
++            ),
++          ),
++          const SizedBox(height: 6),
++          const Text(
++            '工程师正在为您处理，请勿移动鼠标或操作键盘',
++            textAlign: TextAlign.center,
++            style: TextStyle(
++              fontSize: 12,
++              color: Color(0xFF475569),
++              height: 1.4,
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _buildPermissionHeroCard() {
++    return Container(
++      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
++      decoration: BoxDecoration(
++        color: const Color(0xFFFFFBEB),
++        borderRadius: BorderRadius.circular(12),
++        border: Border.all(color: const Color(0xFFFDE68A)),
++      ),
++      child: Column(
++        children: const [
++          Icon(
++            Icons.verified_user_outlined,
++            size: 28,
++            color: Color(0xFFD97706),
++          ),
++          SizedBox(height: 8),
++          Text(
++            '需要系统授权',
++            style: TextStyle(
++              fontSize: 16,
++              fontWeight: FontWeight.w700,
++              color: Color(0xFF0F172A),
++            ),
++          ),
++          SizedBox(height: 4),
++          Text(
++            '为确保工程师能查看并协助操作您的屏幕，请开启以下两项 macOS 权限',
++            textAlign: TextAlign.center,
++            style: TextStyle(
++              fontSize: 12,
++              color: Color(0xFF475569),
++              height: 1.4,
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _buildPermissionChecklist() {
++    return Container(
++      decoration: BoxDecoration(
++        color: Colors.white,
++        borderRadius: BorderRadius.circular(12),
++        border: Border.all(color: const Color(0xFFE2E8F0)),
++      ),
++      child: Column(
++        children: [
++          _permissionRow(
++            title: '屏幕录制',
++            granted: _canScreenRecording,
++            onOpen: () => bind.mainIsCanScreenRecording(prompt: true),
++          ),
++          const Divider(height: 1, color: Color(0xFFE2E8F0)),
++          _permissionRow(
++            title: '辅助功能',
++            granted: _canAccessibility,
++            onOpen: () => bind.mainIsProcessTrusted(prompt: true),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _permissionRow({
++    required String title,
++    required bool granted,
++    required VoidCallback onOpen,
++  }) {
++    return Padding(
++      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
++      child: Row(
++        children: [
++          Text(
++            title,
++            style: const TextStyle(
++              fontSize: 13,
++              fontWeight: FontWeight.w600,
++              color: Color(0xFF1E293B),
++            ),
++          ),
++          const Spacer(),
++          Container(
++            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
++            decoration: BoxDecoration(
++              color: granted
++                  ? const Color(0xFFDCFCE7)
++                  : const Color(0xFFFEF3C7),
++              borderRadius: BorderRadius.circular(6),
++            ),
++            child: Text(
++              granted ? '已开启' : '未开启',
++              style: TextStyle(
++                fontSize: 11,
++                fontWeight: FontWeight.w600,
++                color: granted
++                    ? const Color(0xFF15803D)
++                    : const Color(0xFFB45309),
++              ),
++            ),
++          ),
++          if (!granted) ...[
++            const SizedBox(width: 8),
++            SizedBox(
++              height: 28,
++              child: TextButton(
++                style: TextButton.styleFrom(
++                  backgroundColor: const Color(0xFFE0F2FE),
++                  foregroundColor: const Color(0xFF0284C7),
++                  padding: const EdgeInsets.symmetric(horizontal: 10),
++                  shape: RoundedRectangleBorder(
++                    borderRadius: BorderRadius.circular(7),
++                  ),
++                ),
++                onPressed: onOpen,
++                child: const Text(
++                  '去设置',
++                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
++                ),
++              ),
++            ),
++          ],
++        ],
++      ),
++    );
++  }
++
++  Widget _buildIdentityCard(String rawId, {required bool showCopy}) {
++    return Container(
++      decoration: BoxDecoration(
++        color: Colors.white,
++        borderRadius: BorderRadius.circular(12),
++        border: Border.all(color: const Color(0xFFE2E8F0)),
++      ),
++      child: Column(
++        children: [
++          Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
++            child: Row(
++              children: [
++                const Text(
++                  '设备名称',
++                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
++                ),
++                const Spacer(),
++                Flexible(
++                  child: Text(
++                    Platform.localHostname,
++                    overflow: TextOverflow.ellipsis,
++                    style: const TextStyle(
++                      fontSize: 13,
++                      fontWeight: FontWeight.w600,
++                      color: Color(0xFF1E293B),
++                    ),
++                  ),
++                ),
++              ],
++            ),
++          ),
++          const Divider(height: 1, color: Color(0xFFE2E8F0)),
++          Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
++            child: Row(
++              children: [
++                const Text(
++                  '本机识别码',
++                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
++                ),
++                const Spacer(),
++                Text(
++                  _formatId(rawId),
++                  style: const TextStyle(
++                    fontSize: 15,
++                    fontWeight: FontWeight.w700,
++                    letterSpacing: 0.6,
++                    color: Color(0xFF0F172A),
++                  ),
++                ),
++                if (showCopy) ...[
++                  const SizedBox(width: 10),
++                  SizedBox(
++                    height: 28,
++                    child: TextButton(
++                      style: TextButton.styleFrom(
++                        backgroundColor: _copied
++                            ? const Color(0xFFDCFCE7)
++                            : const Color(0xFFF1F5F9),
++                        foregroundColor: _copied
++                            ? const Color(0xFF15803D)
++                            : const Color(0xFF334155),
++                        padding: const EdgeInsets.symmetric(horizontal: 10),
++                        shape: RoundedRectangleBorder(
++                          borderRadius: BorderRadius.circular(7),
++                        ),
++                      ),
++                      onPressed: () => _copyId(rawId),
++                      child: Text(
++                        _copied ? '已复制' : '复制',
++                        style: const TextStyle(
++                          fontSize: 12,
++                          fontWeight: FontWeight.w600,
++                        ),
++                      ),
++                    ),
++                  ),
++                ],
++              ],
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _buildBottomActions({
++    required bool needsMacPermission,
++    required bool hasActiveSession,
++    required ServerModel serverModel,
++  }) {
++    if (needsMacPermission) {
++      return SizedBox(
++        height: 40,
++        child: ElevatedButton(
++          style: ElevatedButton.styleFrom(
++            backgroundColor: const Color(0xFF0EA5E9),
++            foregroundColor: Colors.white,
++            elevation: 0,
++            shape: RoundedRectangleBorder(
++              borderRadius: BorderRadius.circular(10),
++            ),
++          ),
++          onPressed: _refreshState,
++          child: const Text(
++            '重新检测权限',
++            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
++          ),
++        ),
++      );
++    }
++
++    if (hasActiveSession) {
++      return SizedBox(
++        height: 40,
++        child: ElevatedButton(
++          style: ElevatedButton.styleFrom(
++            backgroundColor: const Color(0xFFEF4444),
++            foregroundColor: Colors.white,
++            elevation: 0,
++            shape: RoundedRectangleBorder(
++              borderRadius: BorderRadius.circular(10),
++            ),
++          ),
++          onPressed: () async {
++            await serverModel.closeAll();
++            await _refreshState();
++          },
++          child: const Text(
++            '断开连接',
++            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
++          ),
++        ),
++      );
++    }
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        if (isWindows && !_isInstalled) ...[
++          SizedBox(
++            height: 38,
++            child: ElevatedButton(
++              style: ElevatedButton.styleFrom(
++                backgroundColor: const Color(0xFF0EA5E9),
++                foregroundColor: Colors.white,
++                elevation: 0,
++                shape: RoundedRectangleBorder(
++                  borderRadius: BorderRadius.circular(10),
++                ),
++              ),
++              onPressed: () => bind.mainInstallMe(),
++              child: const Text(
++                '安装并设为开机自启',
++                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
++              ),
++            ),
++          ),
++          const SizedBox(height: 8),
++        ],
++        SizedBox(
++          height: 40,
++          child: OutlinedButton(
++            style: OutlinedButton.styleFrom(
++              backgroundColor: Colors.white,
++              foregroundColor: const Color(0xFF334155),
++              side: const BorderSide(color: Color(0xFFCBD5E1)),
++              shape: RoundedRectangleBorder(
++                borderRadius: BorderRadius.circular(10),
++              ),
++            ),
++            onPressed: () => windowManager.hide(),
++            child: const Text(
++              '最小化到托盘',
++              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
++            ),
++          ),
++        ),
++      ],
++    );
++  }
++}

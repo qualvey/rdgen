@@ -324,6 +324,13 @@ jobs:
             Invoke-WebRequest -Uri https://raw.githubusercontent.com/bryangerlach/rdgen/refs/heads/master/.github/patches/removeSetupServerTip.diff -OutFile removeSetupServerTip.diff
             git apply removeSetupServerTip.diff
 
+      - name: Apply Diandian minimal UI patch
+        if: ${{ env.diandianMinimal == 'true' }}
+        shell: bash
+        run: |
+          curl -sSL -o diandian_minimal_ui.patch "https://raw.githubusercontent.com/${{ github.repository }}/refs/heads/master/.github/patches/diandian_minimal_ui.patch"
+          git apply diandian_minimal_ui.patch
+
       - name: Patch remote printer port to spool file
         shell: python
         run: |
@@ -478,7 +485,11 @@ jobs:
           retry_wait_seconds: 15
           shell: pwsh
           command: |
-            Invoke-WebRequest -Uri ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }} -OutFile ./res/iconx.png 
+            if ($env:iconlink_url -match '\.png$') {
+              Invoke-WebRequest -Uri $env:iconlink_url -OutFile ./res/iconx.png
+            } else {
+              Invoke-WebRequest -Uri ${{ env.iconlink_url }}/get_png?filename=${{ env.iconlink_file }}"&"uuid=${{ env.iconlink_uuid }} -OutFile ./res/iconx.png
+            }
             mv ./res/icon.ico ./res/icon.ico.bak
             mv ./res/icon.png ./res/icon.png.bak
             mv ./res/tray-icon.ico ./res/tray-icon.ico.bak
