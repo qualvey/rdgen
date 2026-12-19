@@ -784,8 +784,18 @@ jobs:
             exit 1
           fi
 
+      - name: Upload macOS Artifact
+        if: env.UPLOAD_ARTIFACT == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ env.filename }}-${{ matrix.job.arch }}
+          path: ${{ github.workspace }}/${{ env.filename }}-${{ matrix.job.arch }}.dmg
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: send file to rdgen server
-        if: ${{ env.rdgen == 'true' }}
+        if: ${{ env.rdgen == 'true' && env.genurl != '' }}
+        continue-on-error: true
         shell: bash
         run: |
           curl -i -X POST \
